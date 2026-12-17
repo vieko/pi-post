@@ -48,10 +48,13 @@ test("print resume stages mail until the prompt and acknowledges only persisted 
     entries.push({ type: "custom_message", ...sent[0].message });
     await handlers.get("agent_settled")!({}, ctx);
     assert.ok(paths.every(existsSync), "in-memory entries alone are not durable");
-    writeFileSync(sessionFile, `${JSON.stringify({ ...entries[0], content: "replaced" })}\n`);
+    const otherId = { ...entries[0], details: { message: { ...entries[0].details.message, id: "other-id" } } };
+    writeFileSync(sessionFile, `${JSON.stringify(otherId)}\n`);
     await handlers.get("agent_settled")!({}, ctx);
-    assert.ok(paths.every(existsSync), "a different persisted body is not a receipt");
-    writeFileSync(sessionFile, `${JSON.stringify(entries[0])}\n`);
+    assert.ok(paths.every(existsSync), "a persisted entry with another id is not a receipt");
+    // A scrubber (pi-redact) may rewrite the content before it is saved; the
+    // id alone is the receipt.
+    writeFileSync(sessionFile, `${JSON.stringify({ ...entries[0], content: "scrubbed [REDACTED-SECRET-0a1b2c3d]" })}\n`);
     await handlers.get("agent_settled")!({}, ctx);
     const persistedIndex = messages.findIndex((message) => message.id === sent[0].message.details.message.id);
     assert.ok(persistedIndex >= 0);
