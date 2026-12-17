@@ -56,6 +56,9 @@ export default function (pi: ExtensionAPI) {
 
   // message_end fires before pi persists the message. Confirm the actual
   // session file instead; an in-memory entry alone may never be written.
+  // The receipt is the message id, not the content: another extension may
+  // rewrite the content before it is saved (pi-redact scrubs secrets), and an
+  // exact match then never succeeds, so the message was delivered again.
   function reconcile(ctx: ExtensionContext) {
     if (!pending.size) return;
     const sessionFile = ctx.sessionManager.getSessionFile();
@@ -63,8 +66,7 @@ export default function (pi: ExtensionAPI) {
     const entries = ctx.sessionManager.getEntries();
     const candidates = [...pending].filter(([, expected]) => entries.some((entry) =>
       entry.type === "custom_message" && entry.customType === "pi-post" &&
-      (entry.details as { message?: { id?: string } } | undefined)?.message?.id === expected.id &&
-      entry.content === expected.content,
+      (entry.details as { message?: { id?: string } } | undefined)?.message?.id === expected.id,
     ));
     if (!candidates.length) return;
     try {
@@ -75,7 +77,7 @@ export default function (pi: ExtensionAPI) {
         try { entry = JSON.parse(line); } catch { continue; }
         if (entry.type !== "custom_message" || entry.customType !== "pi-post") continue;
         for (const [, expected] of candidates) {
-          if (entry.details?.message?.id === expected.id && entry.content === expected.content) durable.add(expected.id);
+          if (entry.details?.message?.id === expected.id) durable.add(expected.id);
         }
       }
       for (const [path, expected] of candidates) {
