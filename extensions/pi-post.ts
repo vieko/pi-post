@@ -27,6 +27,7 @@ import {
   defaultSessionName,
   listRecords,
   markOffline,
+  markStalled,
   presence,
   sweepInboxes,
   sweepRegistry,
@@ -36,6 +37,15 @@ import {
 import { resolveTargets } from "../src/resolve.ts";
 import { ensureCliShim } from "../src/cli-shim.ts";
 import { pickParent } from "../src/parent.ts";
+import {
+  lastReport,
+  nudgeText,
+  onSettled,
+  REPORT_ENTRY,
+  runError,
+  stalledText,
+  type ReportState,
+} from "../src/report.ts";
 
 const HEARTBEAT_MS = 30_000;
 const CLI_TARGET = resolve(dirname(fileURLToPath(import.meta.url)), "../bin/pi-post.mjs");
@@ -46,6 +56,7 @@ export default function (pi: ExtensionAPI) {
 
   let selfAddress: string | undefined;
   let parent: string | undefined;
+  let report: ReportState | undefined;
   let selfName = "pi";
   let watchers: FSWatcher[] = [];
   let heartbeat: ReturnType<typeof setInterval> | undefined;
@@ -112,6 +123,39 @@ export default function (pi: ExtensionAPI) {
     };
   }
 
+  function setReport(state: ReportState) {
+    if (report === state || !selfAddress) return;
+    report = state;
+    const at = Date.now();
+    pi.appendEntry(REPORT_ENTRY, { state, at });
+    markStalled(root, selfAddress, state === "stalled" ? at : undefined);
+  }
+
+  function checkReport(ctx: ExtensionContext, aborted: boolean) {
+    if (!parent || !report) return;
+    const oneShot = ctx.mode === "print" || ctx.mode === "json";
+    const error = runError(ctx.sessionManager.getEntries());
+    const next = onSettled(report, { aborted, failed: error !== undefined, oneShot });
+    if (next.action === "none") return;
+    setReport(next.state!);
+    if (next.action === "nudge") {
+      pi.sendMessage(
+        { customType: "pi-post-nudge", content: nudgeText(parent), display: true },
+        { deliverAs: "steer", triggerTurn: true },
+      );
+      return;
+    }
+    try {
+      deposit(root, parent, createMessage({
+        from: senderFrom(ctx),
+        body: stalledText(error, oneShot),
+        replyTo: selfAddress,
+      }));
+    } catch {
+      // A full parent mailbox: the registry record still says it stalled.
+    }
+  }
+
   async function deliver(ctx: ExtensionContext, message: Message, path: string, deliverAs: "steer" | "nextTurn") {
     const mode = inboundMode();
     if (mode === "refuse") return false;
@@ -152,9 +196,13 @@ export default function (pi: ExtensionAPI) {
     selfAddress = sessionAddress(sessionId);
     const envParent = process.env.PI_POST_PARENT;
     delete process.env.PI_POST_PARENT;
+    const envReport = process.env.PI_POST_EXPECT_REPORT === "1";
+    delete process.env.PI_POST_EXPECT_REPORT;
     const binding = pickParent(ctx.sessionManager.getEntries(), envParent, selfAddress);
     parent = binding.parent;
     if (binding.append) pi.appendEntry("pi-post-parent", { parent });
+    const saved = lastReport(ctx.sessionManager.getEntries());
+    report = saved?.state;
     selfName = pi.getSessionName() ?? defaultSessionName(canonical, selfAddress);
     // Expose the address to child processes (bash tools inherit process.env),
     // so scripts can capture a send_message target without shelling out to
@@ -173,7 +221,10 @@ export default function (pi: ExtensionAPI) {
       pid: process.pid,
       startedAt: Date.now(),
       lastSeen: Date.now(),
+      ...(saved?.state === "stalled" ? { stalledAt: saved.at } : {}),
     });
+    // Only a new binding can owe a report: a resumed worker keeps its state.
+    if (binding.append && envReport && !report) setReport("expected");
     sweepRegistry(root);
     sweepInboxes(root);
 
@@ -199,7 +250,10 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("before_agent_start", async () => { waitingForPrintPrompt = false; });
   pi.on("message_end", async (_event, ctx) => { reconcile(ctx); });
-  pi.on("agent_settled", async (_event, ctx) => { reconcile(ctx); });
+  pi.on("agent_settled", async (event, ctx) => {
+    reconcile(ctx);
+    checkReport(ctx, event.aborted === true);
+  });
 
   pi.on("session_shutdown", async (_event, ctx) => {
     if (ctx) reconcile(ctx);
@@ -271,6 +325,7 @@ export default function (pi: ExtensionAPI) {
         const live = target.record ? presence(target.record) === "live" : false;
         deposits.push({ target, message, path, live });
       }
+      if (report && deposits.some((d) => d.target.address === parent)) setReport("reported");
       const consumed = await Promise.all(
         deposits.map((d) => (d.live ? awaitConsumption(d.path) : Promise.resolve(false))),
       );

@@ -14,6 +14,8 @@ export interface SessionRecord {
   pid?: number;
   startedAt: number;
   lastSeen: number;
+  /** Set while a worker that owes its parent a report has stopped without one. */
+  stalledAt?: number;
 }
 
 export type Presence = "live" | "offline";
@@ -77,6 +79,13 @@ export function markOffline(root: string, address: string): void {
     const { pid: _pid, ...rest } = record;
     writeRecord(root, { ...rest, lastSeen: Date.now() });
   }
+}
+
+export function markStalled(root: string, address: string, at: number | undefined): void {
+  const record = readRecord(root, address);
+  if (!record || record.stalledAt === at) return;
+  const { stalledAt: _stalledAt, ...rest } = record;
+  writeRecord(root, at === undefined ? rest : { ...rest, stalledAt: at });
 }
 
 function pidAlive(pid: number): boolean {

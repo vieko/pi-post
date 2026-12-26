@@ -139,6 +139,15 @@ The binding is one level, not transitive: a worker's children bind to the
 worker, not its parent. The extension removes `PI_POST_PARENT` from its
 environment after reading it, so children do not inherit the binding.
 
+A worker started with `PI_POST_EXPECT_REPORT=1` as well owes its parent a
+report. Any `send_message` to the parent settles it. If a run ends without
+one, the worker gets one reminder. If the next run also ends without one, the
+parent gets an automatic notice and the registry record gets `stalledAt`,
+which a report clears. A failed run skips the reminder, and so does a print or
+JSON run, whose process exits. A run the user stopped changes nothing. The
+state persists in a session entry. This checks that a message was sent, not
+what it says: a worker that reports progress and then stops is not caught.
+
 For session senders, the bracketed address in the delivery label is the
 sender's own address. The extension sets it from the session id, and
 `send_message` has no parameter to set it. The second stamp matches this
