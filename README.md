@@ -145,6 +145,7 @@ sessions can read state; only one can consume a message.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `PI_POST_PARENT` | — | Session address of the summoner that started this session; persisted on first binding and not inherited by children |
+| `PI_POST_EXPECT_REPORT` | — | `1` with `PI_POST_PARENT`: this session owes its summoner a report. If it stops without one it gets one reminder; if it stops again, the summoner gets an automatic notice. Not inherited by children |
 | `PI_POST_INBOUND` | `accept` | `accept` delivers, `ask` prompts per message (falls back to accept headless), `refuse` drops |
 | `PI_POST_RESUME` | `wake` | `wake` starts the resumed interactive or RPC session's first turn with its queued mail; `stage` waits for a prompt. Print and JSON runs always wait for a prompt. |
 | `PI_POST_DIR` | `~/.pi/agent/post` | Where the registry and mailboxes live |
@@ -247,6 +248,7 @@ src/
   mailbox.ts   deposit, drain, peek, watch, receipts, caps
   policy.ts    inbound mode and the structural loop guard
   registry.ts  presence records: who is live, where
+  report.ts    the report a summoned worker owes, and its one reminder
   resolve.ts   target strings → addresses; refuses rather than guesses
 extensions/
   pi-post.ts   pi wiring: lifecycle, tools, delivery
